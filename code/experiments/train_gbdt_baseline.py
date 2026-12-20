@@ -8,14 +8,13 @@ in production the label only arrives with the chargeback, days or weeks later.
 Runs on exactly the same processed window and the same chronological split as the temporal graph
 models, so the numbers are directly comparable.
 
-    python train_gbdt_baseline.py --dataset_name ibmcards_3m
+    python code/experiments/train_gbdt_baseline.py --dataset_name ibmcards_3m
 """
 
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # repository root: dyglib
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # code/: this project's modules  # repository root: dyglib
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # code/: this project's modules
 
 import argparse
@@ -64,7 +63,7 @@ def add_causal_features(df: pd.DataFrame):
             times = df['ts'].values[positions]
 
             gaps = np.diff(times, prepend=times[0])
-            gaps[0] = -1.0                                  # prima transazione: nessun precedente
+            gaps[0] = -1.0                                  # first transaction: no predecessor
             out[f'{prefix}_secs_since_last'][positions] = gaps
             out[f'{prefix}_tx_count'][positions] = np.arange(len(positions))
             out[f'{prefix}_tx_24h'][positions] = prior_counts_within(times, 86400.0)
@@ -72,7 +71,7 @@ def add_causal_features(df: pd.DataFrame):
             if prefix == 'card':
                 out['card_tx_1h'][positions] = prior_counts_within(times, 3600.0)
                 out['card_tx_7d'][positions] = prior_counts_within(times, 604800.0)
-                # media e deviazione espanse ed escludenti la riga corrente
+                # expanding mean and std, excluding the current row
                 a = amount[positions]
                 csum = np.concatenate([[0.0], np.cumsum(a)])[:-1]
                 csum2 = np.concatenate([[0.0], np.cumsum(a ** 2)])[:-1]
@@ -100,37 +99,37 @@ def main():
     parser.add_argument('--dataset_name', type=str, default='ibmcards_3m')
     parser.add_argument('--val_ratio', type=float, default=0.15)
     parser.add_argument('--test_ratio', type=float, default=0.15)
-    parser.add_argument('--seed', type=int, default=0, help='seed della run')
+    parser.add_argument('--seed', type=int, default=0, help='seed of the run')
     parser.add_argument('--learning_rate', type=float, default=0.05)
     parser.add_argument('--max_leaf_nodes', type=int, default=31)
     parser.add_argument('--max_iter', type=int, default=400)
-    parser.add_argument('--tag', type=str, default='', help='suffisso per distinguere le configurazioni')
+    parser.add_argument('--tag', type=str, default='', help='suffix that tells configurations apart')
     parser.add_argument('--skip_completed', action='store_true', default=False,
-                        help='salta la run se il json esiste gia (ripresa dopo interruzione)')
+                        help='skip the run if its json already exists (resume after an interruption)')
     parser.add_argument('--drop_dow', action='store_true',
-                        help='rimuove le feature di giorno della settimana. In questo dataset il tasso di frode di domenica e 75 volte piu basso di quello del giovedi: e un artefatto del generatore sintetico, e lasciarlo dentro gonfia le metriche')
+                        help='drop the day-of-week features. In this dataset the Sunday fraud rate is 75 times lower than the Friday one: an artefact of the synthetic generator, which inflates the metrics if left in')
     parser.add_argument('--no_engineered', action='store_true',
-                        help='ablation: usa solo gli attributi grezzi della transazione')
+                        help='ablation: use only the raw attributes of the transaction')
     args = parser.parse_args()
 
     tag_preview = ('raw_only' if args.no_engineered else 'engineered') + ('_nodow' if args.drop_dow else '') \
         + (f'_{args.tag}' if args.tag else '') + f'_seed{args.seed}'
     if args.skip_completed and (SAVED_METRICS / 'GBDT' / args.dataset_name / f'gbdt_{tag_preview}.json').exists():
-        print(f'[ripresa] gbdt_{tag_preview} gia completato, salto')
+        print(f'[resume] gbdt_{tag_preview} already done, skipping')
         return
 
     d = processed_dataset(args.dataset_name)
     graph = pd.read_csv(d / f'ml_{args.dataset_name}.csv')
-    edge_feats = np.load(d / f'ml_{args.dataset_name}.npy')[1:]  # riga 0 = padding
+    edge_feats = np.load(d / f'ml_{args.dataset_name}.npy')[1:]  # row 0 = padding
 
     df = pd.DataFrame({'u': graph.u.values, 'i': graph.i.values,
                        'ts': graph.ts.values, 'label': graph.label.values})
-    # una finestra generata con --drop-dow non contiene le due colonne cicliche del giorno
+    # a window generated with --drop-dow lacks the two cyclic day-of-week columns
     base_names = BASE_FEATURE_NAMES
     if edge_feats.shape[1] != len(base_names):
         base_names = [n for n in base_names if not n.startswith('dow_')]
         assert edge_feats.shape[1] == len(base_names), \
-            f'attese {len(BASE_FEATURE_NAMES)} o {len(base_names)} colonne, trovate {edge_feats.shape[1]}'
+            f'expected {len(BASE_FEATURE_NAMES)} or {len(base_names)} columns, found {edge_feats.shape[1]}'
     for j, name in enumerate(base_names):
         df[name] = edge_feats[:, j]
 
@@ -138,10 +137,10 @@ def main():
     feature_names = base_names + ([] if args.no_engineered else engineered)
     if args.drop_dow:
         feature_names = [f for f in feature_names if not f.startswith('dow_')]
-    print(f'{len(df):,} transazioni, {len(feature_names)} feature '
-          f'({len(base_names)} grezze + {0 if args.no_engineered else len(engineered)} causali)')
+    print(f'{len(df):,} transactions, {len(feature_names)} features '
+          f'({len(base_names)} raw + {0 if args.no_engineered else len(engineered)} engineered)')
 
-    # stessi confini di split del pipeline su grafo
+    # same split boundaries as the graph pipeline
     val_time, test_time = np.quantile(df.ts.values, [1 - args.val_ratio - args.test_ratio, 1 - args.test_ratio])
     train_m = df.ts <= val_time
     val_m = (df.ts > val_time) & (df.ts <= test_time)
@@ -150,7 +149,7 @@ def main():
     X = df[feature_names].values.astype(np.float32)
     y = df.label.values.astype(np.int8)
     for name, m in [('train', train_m), ('val', val_m), ('test', test_m)]:
-        print(f'  {name:5s}: {int(m.sum()):>7,} righe, {int(y[m.values].sum()):>4} positivi')
+        print(f'  {name:5s}: {int(m.sum()):>7,} rows, {int(y[m.values].sum()):>4} positives')
 
     n_pos = int(y[train_m.values].sum())
     n_neg = int(train_m.sum()) - n_pos
@@ -161,7 +160,7 @@ def main():
         min_samples_leaf=50, l2_regularization=1.0, early_stopping=True, validation_fraction=0.1,
         random_state=args.seed)
     clf.fit(X[train_m.values], y[train_m.values], sample_weight=sample_weight)
-    print(f'alberi costruiti: {clf.n_iter_}')
+    print(f'trees built: {clf.n_iter_}')
 
     results = {'args': {k: str(v) for k, v in vars(args).items()}}
     test_scores = None
@@ -181,7 +180,7 @@ def main():
         imp = permutation_importance(clf, X[sub], y[sub], n_repeats=3, random_state=0,
                                      scoring='average_precision', n_jobs=1)
         order = np.argsort(-imp.importances_mean)[:12]
-        print('\n--- FEATURE PIU INFLUENTI (permutation importance su AP) ---')
+        print('\n--- MOST INFLUENTIAL FEATURES (permutation importance on AP) ---')
         for j in order:
             print(f'  {feature_names[j]:26s} {imp.importances_mean[j]:+.4f}')
         results['top_features'] = [feature_names[j] for j in order]
@@ -194,7 +193,7 @@ def main():
                         predicts=test_scores[0], labels=test_scores[1])
     with open(out_dir / f'gbdt_{tag}.json', 'w') as f:
         json.dump(results, f, indent=4)
-    print(f'\nsalvato in {out_dir}/gbdt_{tag}.json')
+    print(f'\nsaved to {out_dir}/gbdt_{tag}.json')
 
 
 if __name__ == '__main__':

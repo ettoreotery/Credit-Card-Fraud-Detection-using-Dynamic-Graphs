@@ -1,8 +1,8 @@
 """
-Costruzione dei backbone temporali a partire dalla configurazione.
+Build the temporal backbones from the configuration.
 
-Condiviso fra il training e l'inferenza, cosi' un checkpoint viene ricaricato in un modello
-costruito esattamente come quello che lo ha prodotto.
+Shared by training and inference, so that a checkpoint is reloaded into a model built exactly
+like the one that produced it.
 """
 import numpy as np
 

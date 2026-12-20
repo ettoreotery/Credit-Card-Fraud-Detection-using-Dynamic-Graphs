@@ -1,12 +1,12 @@
 """
-Converte il dataset IBM Credit Card Transactions (card_transaction.v1.csv) nel formato DyGLib.
+Convert the IBM Credit Card Transactions dataset (card_transaction.v1.csv) into the DyGLib format.
 
-Grafo bipartito: carta (User_Card) <-> esercente (Merchant Name).
-Scrive direttamente processed_data/<name>/{ml_<name>.csv, ml_<name>.npy, ml_<name>_node.npy},
-saltando preprocess_data.py (che assume input gia' ordinato e genera node feature nulle).
+Bipartite graph: card (User_Card) <-> merchant (Merchant Name).
+Writes data/processed/<name>/{ml_<name>.csv, ml_<name>.npy, ml_<name>_node.npy} directly,
+bypassing DyGLib's preprocess_data.py (which assumes time-sorted input and zero node features).
 
-Esempio:
-    python preprocess_data/preprocess_ibmcards.py --start 2019-01 --end 2019-10
+Example:
+    python code/dataset/preprocess_ibmcards.py --start 2019-01 --end 2019-10
 """
 
 import sys
@@ -31,7 +31,7 @@ ERROR_FLAGS = ['Bad PIN', 'Insufficient Balance', 'Technical Glitch',
 
 
 def load_window(start: str, end: str, raw_path=None):
-    """legge il csv a chunk e tiene solo le transazioni nella finestra [start, end]"""
+    """read the csv in chunks and keep only the transactions in the window [start, end]"""
     lo_y, lo_m = (int(v) for v in start.split('-'))
     hi_y, hi_m = (int(v) for v in end.split('-'))
     lo, hi = lo_y * 100 + lo_m, hi_y * 100 + hi_m
@@ -48,12 +48,12 @@ def load_window(start: str, end: str, raw_path=None):
         if len(sub):
             kept.append(sub)
     if not kept:
-        raise SystemExit(f'nessuna transazione nella finestra {start}..{end}')
+        raise SystemExit(f'no transactions in the window {start}..{end}')
     return pd.concat(kept, ignore_index=True)
 
 
 def build_edge_features(df: pd.DataFrame, drop_dow: bool = False):
-    """feature dell'evento: importo, ciclicita' temporale, canale, errori"""
+    """event features: amount, time-of-day and day-of-week cycles, channel, errors"""
     amount = df.Amount.str.replace('$', '', regex=False).astype(np.float32).values
     hour = df.Time.str.slice(0, 2).astype(np.int8).values
     minute = df.Time.str.slice(3, 5).astype(np.int8).values
@@ -61,16 +61,16 @@ def build_edge_features(df: pd.DataFrame, drop_dow: bool = False):
     dow = pd.to_datetime(dict(year=df.Year, month=df.Month, day=df.Day)).dt.dayofweek.values / 7.0
 
     feats = [
-        np.log1p(np.abs(amount)),                      # importo (log, coda pesantissima)
-        (amount < 0).astype(np.float32),               # rimborso/storno (min -500)
+        np.log1p(np.abs(amount)),                      # amount (log, very heavy tail)
+        (amount < 0).astype(np.float32),               # refund/chargeback (min -500)
         np.sin(2 * np.pi * tod), np.cos(2 * np.pi * tod),
     ]
     if not drop_dow:
         feats += [np.sin(2 * np.pi * dow), np.cos(2 * np.pi * dow)]
-    for v in USE_CHIP:                                  # canale (Online: 0.68% frodi vs Swipe 0.043%)
+    for v in USE_CHIP:                                  # channel (Online: 0.68% fraud vs Swipe 0.043%)
         feats.append((df['Use Chip'].values == v).astype(np.float32))
-    # l'accessor .str di pandas al posto di np.char.find: quest'ultimo, da numpy 2.0, rifiuta
-    # gli array di tipo object che pandas restituisce per le colonne di stringhe
+    # pandas' .str accessor instead of np.char.find: since numpy 2.0 the latter rejects the
+    # object arrays that pandas returns for string columns
     err = df['Errors?'].fillna('').astype(str)
     for flag in ERROR_FLAGS:
         feats.append(err.str.contains(flag, regex=False).to_numpy(dtype=np.float32))
@@ -79,7 +79,7 @@ def build_edge_features(df: pd.DataFrame, drop_dow: bool = False):
 
 
 def build_node_features(df, card_codes, merch_codes, n_cards, n_merch, top_mcc=30):
-    """feature statiche di nodo: MCC e stato sul lato esercente, zero sul lato carta"""
+    """static node features: MCC and state for merchants, zeros for cards"""
     n_nodes = n_cards + n_merch
     mcc_vals = df.MCC.value_counts().index[:top_mcc].tolist()
     states = df['Merchant State'].fillna('ONLINE').value_counts().index[:20].tolist()
@@ -87,7 +87,7 @@ def build_node_features(df, card_codes, merch_codes, n_cards, n_merch, top_mcc=3
     dim = len(mcc_vals) + 1 + len(states) + 1 + 1
     feats = np.zeros((n_nodes, dim), dtype=np.float32)
 
-    # ogni esercente ha MCC e stato costanti: basta la prima occorrenza
+    # MCC and state are constant per merchant: the first occurrence is enough
     first = df.drop_duplicates(subset='Merchant Name')
     rows = n_cards + merch_codes[first.index.values]
     for j, m in enumerate(mcc_vals):
@@ -100,29 +100,29 @@ def build_node_features(df, card_codes, merch_codes, n_cards, n_merch, top_mcc=3
         feats[rows[st == s], off + j] = 1.0
     feats[rows[~np.isin(st, states)], off + len(states)] = 1.0
 
-    feats[n_cards:, -1] = 1.0   # flag di tipo nodo (0 = carta, 1 = esercente)
+    feats[n_cards:, -1] = 1.0   # node type flag (0 = card, 1 = merchant)
     return feats
 
 
 def main():
-    p = argparse.ArgumentParser('IBM Credit Card Transactions -> formato DyGLib')
-    p.add_argument('--start', default='2019-01', help='primo mese incluso (YYYY-MM)')
-    p.add_argument('--end', default='2019-10', help='ultimo mese incluso (YYYY-MM); '
-                                                    'le label di frode finiscono a 2019-10')
+    p = argparse.ArgumentParser('IBM Credit Card Transactions -> DyGLib format')
+    p.add_argument('--start', default='2019-01', help='first month included (YYYY-MM)')
+    p.add_argument('--end', default='2019-10', help='last month included (YYYY-MM); '
+                                                    'fraud labels end in 2019-10')
     p.add_argument('--cutoff', default='2019-10-27',
-                   help='ultimo giorno incluso (YYYY-MM-DD). Le label di frode si fermano il 2019-10-27: oltre quella data ogni transazione risulta legittima, quindi includerla diluirebbe il test set con record non etichettabili. Stringa vuota per disattivare')
+                   help='last day included (YYYY-MM-DD). Fraud labels stop on 2019-10-27: after that date every transaction appears legitimate, so including it would dilute the test set with records that cannot be labelled. Empty string to disable')
     p.add_argument('--drop-dow', dest='drop_dow', action='store_true',
-                   help='esclude le feature di giorno della settimana. In questo dataset il tasso di frode di domenica e 75 volte piu basso di quello del giovedi (0,0032%% contro 0,2283%%) e il 91%% delle domeniche non ha alcuna frode: e un artefatto del generatore sintetico che vale circa il 46%% dell average precision di una baseline GBDT')
+                   help='drop the day-of-week features. In this dataset the Sunday fraud rate is 75 times lower than the Friday one (0.0032%% vs 0.239%%) and 91%% of Sundays have no fraud at all: an artefact of the synthetic generator, worth about 46%% of the average precision of a GBDT baseline')
     p.add_argument('--raw', default=None,
-                   help='percorso del csv grezzo. Serve su Kaggle o Colab, dove il dataset e montato in sola lettura sotto /kaggle/input e non puo stare in data/raw/')
-    p.add_argument('--name', default='ibmcards', help='nome del dataset in output')
+                   help='path of the raw csv. Needed on Kaggle or Colab, where the dataset is mounted read-only under /kaggle/input and cannot live in data/raw/')
+    p.add_argument('--name', default='ibmcards', help='name of the output dataset')
     args = p.parse_args()
 
-    print(f'lettura finestra {args.start}..{args.end} ...')
+    print(f'reading window {args.start}..{args.end} ...')
     df = load_window(args.start, args.end, raw_path=args.raw)
-    print(f'  {len(df):,} transazioni, {int((df["Is Fraud?"] == "Yes").sum()):,} frodi')
+    print(f'  {len(df):,} transactions, {int((df["Is Fraud?"] == "Yes").sum()):,} frauds')
 
-    # ordinamento cronologico globale: il file sorgente e' ordinato per utente, non per tempo
+    # global chronological order: the source file is sorted by user, not by time
     ts = pd.to_datetime(dict(year=df.Year, month=df.Month, day=df.Day)) + \
          pd.to_timedelta(df.Time + ':00')
     df = df.assign(_ts=ts).sort_values('_ts', kind='mergesort').reset_index(drop=True)
@@ -130,22 +130,22 @@ def main():
         limit = pd.Timestamp(args.cutoff) + pd.Timedelta(days=1)
         before = len(df)
         df = df[df._ts < limit].reset_index(drop=True)
-        print(f'  taglio a {args.cutoff}: scartate {before - len(df):,} transazioni '
-              f'senza label di frode affidabile')
+        print(f'  cut at {args.cutoff}: dropped {before - len(df):,} transactions '
+              f'without a reliable fraud label')
     seconds = (df._ts - df._ts.iloc[0]).dt.total_seconds().values.astype(np.float64)
 
-    # id nodo: carte 0..n_cards-1, esercenti n_cards..n_cards+n_merch-1
+    # node ids: cards 0..n_cards-1, merchants n_cards..n_cards+n_merch-1
     card_key = df.User.astype(str) + '_' + df.Card.astype(str)
     card_codes, card_uniq = pd.factorize(card_key, sort=True)
     merch_codes, merch_uniq = pd.factorize(df['Merchant Name'], sort=True)
     n_cards, n_merch = len(card_uniq), len(merch_uniq)
-    print(f'  {n_cards:,} carte, {n_merch:,} esercenti, {n_cards + n_merch:,} nodi')
+    print(f'  {n_cards:,} cards, {n_merch:,} merchants, {n_cards + n_merch:,} nodes')
 
     edge_feats = build_edge_features(df, drop_dow=args.drop_dow)
     node_feats = build_node_features(df, card_codes, merch_codes, n_cards, n_merch)
     print(f'  edge_feat_dim={edge_feats.shape[1]}, node_feat_dim={node_feats.shape[1]}')
 
-    # DyGLib indicizza nodi e archi a partire da 1: la riga 0 e' il padding
+    # DyGLib indexes nodes and edges from 1: row 0 is padding
     out = pd.DataFrame({
         'u': card_codes + 1,
         'i': n_cards + merch_codes + 1,
@@ -163,9 +163,9 @@ def main():
             np.vstack([np.zeros((1, node_feats.shape[1]), np.float32), node_feats]))
 
     pos = int(out.label.sum())
-    print(f'\nscritto in {d}/')
-    print(f'  archi {len(out):,}  positivi {pos:,} ({100 * pos / len(out):.4f}%)')
-    print(f'  span temporale {seconds[-1] / 86400:.1f} giorni')
+    print(f'\nwritten to {d}/')
+    print(f'  edges {len(out):,}  positives {pos:,} ({100 * pos / len(out):.4f}%)')
+    print(f'  time span {seconds[-1] / 86400:.1f} days')
 
 
 if __name__ == '__main__':

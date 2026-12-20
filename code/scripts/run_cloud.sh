@@ -1,34 +1,33 @@
 #!/bin/bash
 #
-# Protocollo sperimentale completo per GPU (Kaggle / Colab).
+# Full experimental protocol for GPU (Kaggle / Colab).
 #
-# Diviso in fasi indipendenti perche' una sessione Kaggle dura al massimo 12 ore: ogni fase e'
-# eseguibile da sola e riprende dai risultati salvati dalle precedenti. Lanciare con il numero
-# di fase, oppure senza argomenti per eseguirle tutte in sequenza:
+# Split into independent phases because a Kaggle session lasts at most 12 hours: each phase can
+# run on its own and picks up the results saved by the previous ones. Launch it with the phase
+# number, or without arguments to run them all in sequence:
 #
-#     bash code/scripts/run_cloud.sh 1        # solo la fase 1
-#     bash code/scripts/run_cloud.sh          # tutte
+#     bash code/scripts/run_cloud.sh 1        # phase 1 only
+#     bash code/scripts/run_cloud.sh          # all phases
 #
-# RIPRESA DOPO UN'INTERRUZIONE: rilancia esattamente lo stesso comando. Ogni invocazione passa
-# --skip_completed, quindi i seed gia' conclusi vengono saltati senza nemmeno ricaricare i dati.
-# Una sessione caduta a meta' costa solo la run in corso, non l'intera fase.
-# `python code/experiments/run_status.py` elenca cosa e' fatto e cosa manca.
+# RESUMING AFTER AN INTERRUPTION: run exactly the same command again. Every invocation passes
+# --skip_completed, so seeds that are already done are skipped without even reloading the data.
+# A session that drops halfway costs only the run in progress, not the whole phase.
+# `python code/experiments/run_status.py` lists what is done and what is missing.
 #
-# I tempi indicati sono per GPU T4. Le fasi 2 e 3 superano le 12 ore di una sessione Kaggle:
-# vanno eseguite in piu' sessioni, sfruttando la ripresa.
+# Times are for a T4 GPU. Phases 2 and 3 exceed the 12 hours of a Kaggle session: they must be
+# run over several sessions, relying on the resume mechanism.
 #
-# Prerequisito: data/raw/ibm/card_transaction.v1.csv
+# Prerequisite: data/raw/ibm/card_transaction.v1.csv
 #
-# Le scelte metodologiche di questo protocollo rispondono ai limiti dei risultati preliminari
-# ottenuti in locale, documentati in docs/THESIS_PIPELINE.md sezione 7:
-#   - seed multipli, perche' con ~0,16%% di positivi una singola run non stima nulla;
-#   - finestra piu' ampia, perche' 126 positivi nel test danno intervalli di confidenza larghi
-#     un fattore 2,4;
-#   - ricerca di iperparametri simmetrica fra DyGFormer e GBDT, perche' altrimenti il confronto
-#     misura lo sforzo di tuning invece dell'architettura;
-#   - ablation sulla lunghezza di sequenza, che testa l'ipotesi sull'orizzonte di storia invece
-#     di lasciarla come congettura;
-#   - confronto con bootstrap appaiato, perche' le stime puntuali non bastano a dire chi vince.
+# The methodological choices of this protocol address the limits of the preliminary results
+# obtained locally:
+#   - multiple seeds, because with ~0.16% positives a single run estimates nothing;
+#   - a wider window, because 126 test positives give confidence intervals 2.4 times wider;
+#   - a symmetric hyper-parameter search for DyGFormer and GBDT, because otherwise the comparison
+#     measures tuning effort instead of architecture;
+#   - an ablation on sequence length, which tests the history-horizon hypothesis instead of
+#     leaving it as a conjecture;
+#   - a paired bootstrap comparison, because point estimates alone cannot tell who wins.
 
 set -e
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -37,24 +36,24 @@ TRAIN="$ROOT/code/experiments/train_edge_classification.py"
 GBDT="$ROOT/code/experiments/train_gbdt_baseline.py"
 PY=python
 
-# su Kaggle/Colab il csv grezzo sta in sola lettura sotto /kaggle/input:
+# on Kaggle/Colab the raw csv is read-only under /kaggle/input:
 #     export RAW_CSV=/kaggle/input/<dataset>/card_transaction.v1.csv
 RAW_ARG=""
 [ -n "$RAW_CSV" ] && RAW_ARG="--raw $RAW_CSV"
 
-MAIN=ibmcards_2019          # 2019-01 .. 2019-10-27, ~1,4M archi, ~2.000 positivi
-NODOW=ibmcards_2019_nodow   # stessa finestra senza le feature di giorno della settimana
-SEARCH=ibmcards_3m          # finestra corta: la ricerca di iperparametri gira qui, costa 3 volte meno
-SEEDS=5                     # seed per le run finali sulla finestra principale
-SEEDS_NODOW=3               # la finestra senza dow e' un controllo di robustezza: bastano 3
-SEEDS_ABL=3                 # seed per le ablation, piu' numerose
-BATCH=500                   # su GPU conviene un batch maggiore che su CPU
+MAIN=ibmcards_2019          # 2019-01 .. 2019-10-27, ~1.4M edges, ~2,000 positives
+NODOW=ibmcards_2019_nodow   # same window without the day-of-week features
+SEARCH=ibmcards_3m          # short window: the hyper-parameter search runs here, 3 times cheaper
+SEEDS=5                     # seeds for the final runs on the main window
+SEEDS_NODOW=3               # the window without day of week is a robustness check: 3 are enough
+SEEDS_ABL=3                 # seeds for the ablations, which are more numerous
+BATCH=500                   # on GPU a larger batch pays off, unlike on CPU
 
-phase() { echo; echo "=============== FASE $1: $2 ==============="; echo; }
+phase() { echo; echo "=============== PHASE $1: $2 ==============="; echo; }
 
 # --------------------------------------------------------------------------------------------
 run_phase_0() {
-  phase 0 "preparazione dei dati (~15 min, CPU)"
+  phase 0 "data preparation (~15 min, CPU)"
   $PY "$PREP" $RAW_ARG --start 2019-01 --end 2019-10 --name $MAIN
   $PY "$PREP" $RAW_ARG --start 2019-01 --end 2019-10 --name $NODOW --drop-dow
   $PY "$PREP" $RAW_ARG --start 2019-08 --end 2019-10 --name $SEARCH
@@ -63,9 +62,9 @@ run_phase_0() {
 
 # --------------------------------------------------------------------------------------------
 run_phase_1() {
-  phase 1 "ricerca iperparametri, selezione su validazione (~2 h)"
-  # DyGFormer: learning rate e peso della classe positiva sono i due parametri che contano di piu'.
-  # pos_weight=auto vale ~744 e rende il gradiente dominato da pochissimi esempi.
+  phase 1 "hyper-parameter search, selection on validation (~2 h)"
+  # DyGFormer: learning rate and positive-class weight are the two parameters that matter most.
+  # pos_weight=auto is ~744, which lets a handful of examples dominate the gradient.
   for LR in 1e-4 3e-4 1e-3; do
     for PW in auto 100; do
       $PY "$TRAIN" --skip_completed --dataset_name $SEARCH --model_name DyGFormer --batch_size $BATCH \
@@ -73,7 +72,7 @@ run_phase_1() {
           --suffix "_hp_lr${LR}_pw${PW}"
     done
   done
-  # GBDT: griglia di dimensione comparabile, per non confrontare un modello tarato con uno non tarato
+  # GBDT: a grid of comparable size, so that a tuned model is not compared with an untuned one
   for LR in 0.02 0.05 0.1; do
     for LEAVES in 31 63; do
       $PY "$GBDT" --skip_completed --dataset_name $SEARCH --learning_rate $LR --max_leaf_nodes $LEAVES \
@@ -85,13 +84,13 @@ run_phase_1() {
 
 # --------------------------------------------------------------------------------------------
 run_phase_2() {
-  phase 2 "run principali sulla finestra 2019 (10 run)"
+  phase 2 "main runs on the 2019 window (10 runs)"
   BEST=$($PY "$ROOT/code/experiments/select_best_config.py" --model_name DyGFormer \
          --dataset_name $SEARCH --pattern hp_ --quiet)
-  echo "configurazione selezionata su validazione: ${BEST:-default}"
+  echo "configuration selected on validation: ${BEST:-default}"
 
-  # ogni invocazione e' una unita' di ripresa: se la sessione cade, si rilancia la fase e
-  # riparte da qui, non dall'inizio
+  # each invocation is a unit of resumption: if the session drops, rerun the phase and it
+  # restarts from here, not from the beginning
   $PY "$TRAIN" --skip_completed --dataset_name $MAIN --model_name DyGFormer --batch_size $BATCH $BEST \
       --num_epochs 15 --patience 3 --num_runs $SEEDS --suffix _full
   $PY "$TRAIN" --skip_completed --dataset_name $MAIN --model_name DyGFormer --batch_size $BATCH $BEST \
@@ -100,10 +99,10 @@ run_phase_2() {
 
 # --------------------------------------------------------------------------------------------
 run_phase_2b() {
-  phase 2b "controllo di robustezza sulla finestra senza artefatto (facoltativo)"
-  # Separata dalla fase 2 perche' non e' il risultato principale: serve a verificare che le
-  # conclusioni reggano anche senza l'artefatto del giorno della settimana. Eseguirla solo se
-  # avanza quota GPU dopo le fasi 4 e 3.
+  phase 2b "robustness check on the window without the artefact (optional)"
+  # Kept apart from phase 2 because it is not the main result: it checks that the conclusions
+  # hold without the day-of-week artefact too. Run it only if GPU quota is left after phases 4
+  # and 3.
   BEST=$($PY "$ROOT/code/experiments/select_best_config.py" --model_name DyGFormer \
          --dataset_name $SEARCH --pattern hp_ --quiet)
   $PY "$TRAIN" --skip_completed --dataset_name $NODOW --model_name DyGFormer --batch_size $BATCH $BEST \
@@ -114,10 +113,10 @@ run_phase_2b() {
 
 # --------------------------------------------------------------------------------------------
 run_phase_3() {
-  phase 3 "ablation sequenza 32-128: la parte accessibile dell'ipotesi centrale"
-  # Verifica se il divario con le baseline dipende dall'orizzonte di storia visibile.
-  # patch_size cresce con la sequenza per tenere costante il numero di token del Transformer:
-  # e' esattamente il meccanismo di patching proposto nel paper DyGFormer.
+  phase 3 "sequence ablation 32-128: the testable part of the central hypothesis"
+  # Checks whether the gap with the baselines depends on the visible history horizon.
+  # patch_size grows with the sequence to keep the number of Transformer tokens constant:
+  # exactly the patching mechanism proposed in the DyGFormer paper.
   BEST=$($PY "$ROOT/code/experiments/select_best_config.py" --model_name DyGFormer \
          --dataset_name $SEARCH --pattern hp_ --quiet)
   for CFG in "32 1" "64 2" "128 4"; do
@@ -130,8 +129,8 @@ run_phase_3() {
 
 # --------------------------------------------------------------------------------------------
 run_phase_3b() {
-  phase 3b "sequenze lunghe 256 e 512 (costose: il costo del Transformer cresce con la sequenza)"
-  # Da eseguire solo se la 3 mostra un andamento crescente che vale la pena estendere.
+  phase 3b "long sequences 256 and 512 (expensive: the Transformer cost grows with the sequence)"
+  # Run only if phase 3 shows an increasing trend worth extending.
   BEST=$($PY "$ROOT/code/experiments/select_best_config.py" --model_name DyGFormer \
          --dataset_name $SEARCH --pattern hp_ --quiet)
   for CFG in "256 8" "512 16"; do
@@ -144,20 +143,20 @@ run_phase_3b() {
 
 # --------------------------------------------------------------------------------------------
 run_phase_4() {
-  phase 4 "baseline richieste dal relatore, $SEEDS seed (~4 h)"
-  # TGN mantiene uno stato persistente per nodo: e' il confronto piu' informativo rispetto
-  # all'ipotesi sull'orizzonte di storia.
+  phase 4 "baselines requested by the supervisor, $SEEDS seeds (~4 h)"
+  # TGN keeps a persistent state per node: it is the most informative comparison for the
+  # history-horizon hypothesis.
   $PY "$TRAIN" --skip_completed --dataset_name $MAIN --model_name TGN --num_layers 1 --num_neighbors 10 \
       --batch_size $BATCH --num_epochs 20 --patience 4 --num_runs $SEEDS --suffix _full
-  # TGAT a 1 layer: misurato in locale 16 volte piu' veloce di quello a 2 layer (137 ms/batch
-  # contro 2190) e anche piu' accurato (AP 0,0542 contro 0,0419). L'espansione ricorsiva a 2 layer
-  # porta a 4.000 embedding per batch senza guadagno.
+  # 1-layer TGAT: measured locally as 16 times faster than the 2-layer one (137 ms/batch vs
+  # 2190) and also more accurate (AP 0.0542 vs 0.0419). The recursive 2-layer expansion leads to
+  # 4,000 embeddings per batch with no gain.
   $PY "$TRAIN" --skip_completed --dataset_name $MAIN --model_name TGAT --num_layers 1 --num_neighbors 20 \
       --batch_size $BATCH --num_epochs 20 --patience 4 --num_runs $SEEDS --suffix _full
   $PY "$TRAIN" --skip_completed --dataset_name $MAIN --model_name GraphMixer --num_neighbors 20 \
       --batch_size $BATCH --num_epochs 20 --patience 4 --num_runs $SEEDS --suffix _full
 
-  # GBDT con la configurazione vincente della fase 1, sugli stessi seed
+  # GBDT with the winning configuration of phase 1, on the same seeds
   for S in $(seq 0 $((SEEDS - 1))); do
     for DS in $MAIN $NODOW; do
       $PY "$GBDT" --skip_completed --dataset_name $DS --seed $S
@@ -169,13 +168,12 @@ run_phase_4() {
 
 # --------------------------------------------------------------------------------------------
 run_phase_6() {
-  phase 6 "approfondimento su TGN, il modello risultato migliore"
-  # TGN ha vinto (AP 0,466 contro 0,282 di DyGFormer) usando i valori di default, mentre DyGFormer
-  # aveva ricevuto una ricerca di 6 configurazioni. Il confronto e' quindi asimmetrico a sfavore di
-  # TGN: queste run lo riequilibrano e verificano se le conclusioni tratte su DyGFormer valgono
-  # anche per il vincitore.
+  phase 6 "follow-up on TGN, the best-performing model"
+  # TGN won (AP 0.466 vs 0.282 for DyGFormer) with default values, while DyGFormer had received a
+  # search over 6 configurations. The comparison is therefore skewed against TGN: these runs
+  # rebalance it and check whether the conclusions drawn on DyGFormer also hold for the winner.
 
-  # 6a. ricerca iperparametri per TGN, sulla finestra corta come per gli altri
+  # 6a. hyper-parameter search for TGN, on the short window as for the others
   for LR in 1e-4 3e-4 1e-3; do
     for PW in auto 100; do
       $PY "$TRAIN" --skip_completed --dataset_name $SEARCH --model_name TGN --num_layers 1 \
@@ -184,12 +182,12 @@ run_phase_6() {
     done
   done
 
-  # 6b. l'ablation sulle feature dell'evento vale anche per TGN?
+  # 6b. does the ablation on the event features hold for TGN too?
   $PY "$TRAIN" --skip_completed --dataset_name $MAIN --model_name TGN --num_layers 1 \
       --num_neighbors 10 --batch_size $BATCH --no_edge_features \
       --num_epochs 20 --patience 4 --num_runs $SEEDS --suffix _ablation
 
-  # 6c. TGN regge anche senza l'artefatto del giorno della settimana?
+  # 6c. does TGN hold up without the day-of-week artefact?
   $PY "$TRAIN" --skip_completed --dataset_name $NODOW --model_name TGN --num_layers 1 \
       --num_neighbors 10 --batch_size $BATCH \
       --num_epochs 20 --patience 4 --num_runs $SEEDS_NODOW --suffix _full
@@ -197,9 +195,9 @@ run_phase_6() {
 
 # --------------------------------------------------------------------------------------------
 run_phase_3c() {
-  phase 3c "seed 3 e 4 per l'ablation sulla lunghezza di sequenza"
-  # Porta seq32/64/128 da 3 a 5 seed: il risultato e' negativo (nessun andamento crescente) e
-  # merita la stessa solidita' statistica degli altri.
+  phase 3c "seeds 3 and 4 for the sequence length ablation"
+  # Brings seq32/64/128 from 3 to 5 seeds: the result is negative (no increasing trend) and
+  # deserves the same statistical robustness as the others.
   BEST=$($PY "$ROOT/code/experiments/select_best_config.py" --model_name DyGFormer \
          --dataset_name $SEARCH --pattern hp_ --quiet)
   for CFG in "32 1" "64 2" "128 4"; do
@@ -212,7 +210,7 @@ run_phase_3c() {
 
 # --------------------------------------------------------------------------------------------
 run_phase_5() {
-  phase 5 "analisi finale (minuti)"
+  phase 5 "final analysis (minutes)"
   $PY "$ROOT/code/experiments/collect_results.py"
   for DS in $MAIN $NODOW; do
     $PY "$ROOT/code/experiments/compare_models.py" --dataset_name $DS --n_boot 2000
@@ -221,12 +219,12 @@ run_phase_5() {
 }
 
 # --------------------------------------------------------------------------------------------
-# Ordine consigliato: 0, 1, 2, 4, 3, 2b, 5
-# La fase 4 precede la 3 perche' produce il confronto con le baseline, che e' cio' che la tesi
-# richiede esplicitamente; la 3 verifica un'ipotesi ed e' piu' costosa; la 2b e' facoltativa.
+# Recommended order: 0, 1, 2, 4, 3, 2b, 5
+# Phase 4 comes before 3 because it produces the comparison with the baselines, which the thesis
+# explicitly requires; phase 3 tests a hypothesis and is more expensive; 2b is optional.
 if [ -n "$1" ]; then
   "run_phase_$1"
 else
   for i in 0 1 2 4 3 6 2b 3c 3b 5; do "run_phase_$i"; done
 fi
-echo; echo "completato."
+echo; echo "done."

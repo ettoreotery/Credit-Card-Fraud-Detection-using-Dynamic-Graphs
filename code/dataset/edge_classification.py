@@ -29,7 +29,7 @@ def get_edge_classification_data(dataset_name: str, val_ratio: float, test_ratio
     node_raw_features = np.load(directory / f'ml_{dataset_name}_node.npy')
 
     NODE_FEAT_DIM = 172
-    EDGE_FEAT_DIM = edge_raw_features.shape[1]  # niente padding: pesa (num_edges x dim) in RAM
+    EDGE_FEAT_DIM = edge_raw_features.shape[1]  # no padding: it would cost (num_edges x dim) in RAM
     assert NODE_FEAT_DIM >= node_raw_features.shape[1], f'Node feature dimension in dataset {dataset_name} is bigger than {NODE_FEAT_DIM}!'
     if node_raw_features.shape[1] < NODE_FEAT_DIM:
         node_zero_padding = np.zeros((node_raw_features.shape[0], NODE_FEAT_DIM - node_raw_features.shape[1]))

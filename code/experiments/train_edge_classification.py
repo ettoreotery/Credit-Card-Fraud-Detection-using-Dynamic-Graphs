@@ -12,7 +12,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # repository root: dyglib
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # code/: this project's modules  # repository root: dyglib
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # code/: this project's modules
 
 import logging
@@ -45,14 +44,14 @@ if __name__ == "__main__":
     warnings.filterwarnings('ignore')
     args = get_edge_classification_args()
 
-    # ripresa: se ogni seed richiesto ha gia' il suo json, non serve nemmeno caricare i dati.
-    # Su una finestra grande il caricamento e la costruzione del sampler costano minuti.
+    # resume: if every requested seed already has its json, there is no need to even load the data.
+    # On a large window, loading and building the sampler take minutes.
     if args.skip_completed:
-        attesi = [SAVED_METRICS / args.model_name / args.dataset_name /
+        expected_files = [SAVED_METRICS / args.model_name / args.dataset_name /
                   f'{args.model_name}_edgecls_seed{r}{args.suffix}.json' for r in range(args.num_runs)]
-        if all(f.exists() for f in attesi):
-            print(f'[ripresa] tutti i {args.num_runs} seed di {args.model_name}{args.suffix} '
-                  f'su {args.dataset_name} sono gia completati: nulla da fare')
+        if all(f.exists() for f in expected_files):
+            print(f'[resume] all {args.num_runs} seeds of {args.model_name}{args.suffix} '
+                  f'on {args.dataset_name} are already done: nothing to do')
             sys.exit()
 
     node_raw_features, edge_raw_features, full_data, train_data, val_data, test_data = \
@@ -81,12 +80,12 @@ if __name__ == "__main__":
         args.seed = run
         args.save_model_name = f'{args.model_name}_edgecls_seed{args.seed}{args.suffix}'
 
-        # ripresa dopo un'interruzione: se questo seed ha gia' prodotto il suo json, saltalo.
-        # Le sessioni cloud cadono per limiti di durata o disconnessioni, e senza questo
-        # controllo il riavvio di una fase rifarebbe da capo anche le run gia' concluse.
+        # resume after an interruption: if this seed has already written its json, skip it.
+        # Cloud sessions drop because of time limits or disconnections, and without this check
+        # restarting a phase would redo the runs that had already finished.
         done_marker = SAVED_METRICS / args.model_name / args.dataset_name / f'{args.save_model_name}.json'
         if args.skip_completed and done_marker.exists():
-            print(f'[ripresa] {args.save_model_name} gia completato, salto')
+            print(f'[resume] {args.save_model_name} already done, skipping')
             with open(done_marker) as f:
                 previous = json.load(f)
             val_metric_all_runs.append({k: float(v) for k, v in previous.get('validate metrics', {}).items()})
@@ -130,8 +129,8 @@ if __name__ == "__main__":
         edge_raw_features_torch = torch.from_numpy(edge_raw_features.astype(np.float32)).to(args.device)
 
         save_model_folder = str(SAVED_MODELS / args.model_name / args.dataset_name / args.save_model_name)
-        # con --skip_completed la cartella va preservata: contiene lo stato di ripresa e il
-        # miglior checkpoint. Ripulirla solo quando si vuole davvero ricominciare da zero.
+        # with --skip_completed the folder must be kept: it holds the resume state and the
+        # best checkpoint. Clear it only when you really want to start from scratch.
         if not args.skip_completed:
             shutil.rmtree(save_model_folder, ignore_errors=True)
         os.makedirs(save_model_folder, exist_ok=True)
@@ -148,10 +147,10 @@ if __name__ == "__main__":
 
         best_val_loss, best_val_metrics = None, None
 
-        # ripresa per epoca: le sessioni cloud cadono a meta' di una run, e senza questo
-        # ripartirebbe dall'epoca 1 buttando via anche un'ora di training.
-        # La memoria dei modelli memory-based viene reinizializzata a ogni epoca, quindi
-        # riprendere da un confine di epoca e' pulito per tutte le architetture.
+        # per-epoch resume: cloud sessions drop in the middle of a run, and without this the run
+        # would restart from epoch 1, throwing away up to an hour of training.
+        # The memory of memory-based models is reset at every epoch, so resuming from an epoch
+        # boundary is clean for every architecture.
         resume_path = Path(save_model_folder) / f'{args.save_model_name}_resume.pt'
         start_epoch = 0
         if args.skip_completed and resume_path.exists():
@@ -161,8 +160,8 @@ if __name__ == "__main__":
             early_stopping.best_metrics = state['best_metrics']
             early_stopping.counter = state['counter']
             start_epoch = state['epoch']
-            print(f"[ripresa] {args.save_model_name}: riparto dall'epoca {start_epoch + 1}, "
-                  f"miglior AP finora {state['best_metrics'].get('average_precision', float('nan')):.4f}")
+            print(f"[resume] {args.save_model_name}: restarting from epoch {start_epoch + 1}, "
+                  f"best AP so far {state['best_metrics'].get('average_precision', float('nan')):.4f}")
 
         for epoch in range(start_epoch, args.num_epochs):
 
@@ -228,9 +227,9 @@ if __name__ == "__main__":
             # improve at once, which with several correlated metrics stops far too early
             early_stop = early_stopping.step([('average_precision', val_metrics['average_precision'], True)], model)
 
-            # stato di ripresa, riscritto a ogni epoca: costa pochi MB e salva ore di calcolo
-            # float() sui valori: gli scalari numpy rendono il file illeggibile a torch>=2.6,
-            # che di default carica con weights_only=True
+            # resume state, rewritten at every epoch: it costs a few MB and saves hours of compute.
+            # float() on the values: numpy scalars make the file unreadable for torch>=2.6,
+            # which loads with weights_only=True by default
             torch.save({'model': model.state_dict(), 'optimizer': optimizer.state_dict(),
                         'epoch': epoch + 1,
                         'best_metrics': {k: float(v) for k, v in early_stopping.best_metrics.items()},
@@ -275,7 +274,7 @@ if __name__ == "__main__":
 
         save_result_folder = str(SAVED_METRICS / args.model_name / args.dataset_name)
         os.makedirs(save_result_folder, exist_ok=True)
-        # le predizioni per riga servono al bootstrap appaiato di compare_models.py
+        # per-row predictions feed the paired bootstrap in compare_models.py
         np.savez_compressed(os.path.join(save_result_folder, f"{args.save_model_name}_test_predictions.npz"),
                             predicts=test_predicts, labels=test_labels)
         with open(os.path.join(save_result_folder, f"{args.save_model_name}.json"), 'w') as f:
@@ -288,7 +287,7 @@ if __name__ == "__main__":
             logger.removeHandler(ch)
 
     if test_metric_all_runs:
-        print(f'\nmetriche su {len(test_metric_all_runs)} run:')
+        print(f'\nmetrics over {len(test_metric_all_runs)} runs:')
         for metric_name in test_metric_all_runs[0].keys():
             values = [m[metric_name] for m in test_metric_all_runs]
             std = np.std(values, ddof=1) if len(values) > 1 else 0.0

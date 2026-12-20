@@ -5,7 +5,7 @@ Made for the workflow "train on GPU in the cloud, analyse on your own machine": 
 saved on CUDA is remapped onto whatever device is available here. The model is rebuilt from the
 hyper-parameters stored alongside the run, so it matches the one that produced the weights.
 
-    python experiments/predict.py --run_name DyGFormer_edgecls_seed0_full \\
+    python code/experiments/predict.py --run_name DyGFormer_edgecls_seed0_full \\
         --model_name DyGFormer --dataset_name ibmcards_2019
 
 Note that the training runs already save test predictions and metrics; this script is for going
@@ -15,7 +15,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # repository root: dyglib
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # code/: this project's modules  # repository root: dyglib
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # code/: this project's modules
 
 import argparse
@@ -36,26 +35,26 @@ from dyglib.training.helpers import torch_load_trusted
 
 
 def main():
-    p = argparse.ArgumentParser('inferenza da un checkpoint salvato')
-    p.add_argument('--run_name', type=str, required=True, help='nome della run, es. DyGFormer_edgecls_seed0_full')
+    p = argparse.ArgumentParser('inference from a saved checkpoint')
+    p.add_argument('--run_name', type=str, required=True, help='name of the run, e.g. DyGFormer_edgecls_seed0_full')
     p.add_argument('--model_name', type=str, required=True)
     p.add_argument('--dataset_name', type=str, required=True)
     p.add_argument('--split', type=str, default='test', choices=['train', 'val', 'test'])
     p.add_argument('--batch_size', type=int, default=200)
     p.add_argument('--gpu', type=int, default=-1)
-    p.add_argument('--out', type=str, default=None, help='dove scrivere le predizioni (.npz)')
+    p.add_argument('--out', type=str, default=None, help='where to write the predictions (.npz)')
     args = p.parse_args()
 
     device = f'cuda:{args.gpu}' if torch.cuda.is_available() and args.gpu >= 0 else 'cpu'
 
-    # gli iperparametri della run sono nel json salvato accanto al checkpoint
+    # the hyper-parameters of the run are in the json saved next to the checkpoint
     config_path = SAVED_METRICS / args.model_name / args.dataset_name / f'{args.run_name}.json'
     saved = {}
     if config_path.exists():
         saved = json.loads(config_path.read_text()).get('args', {})
-        print(f'configurazione ripresa da {config_path.name}')
+        print(f'configuration loaded from {config_path.name}')
     else:
-        print(f'nessun json per {args.run_name}: si usano i valori di default')
+        print(f'no json for {args.run_name}: using default values')
 
     def get(key, default, cast=float):
         try:
@@ -92,18 +91,18 @@ def main():
                                 use_edge_features=str(saved.get('no_edge_features', 'False')) != 'True')
     model = nn.Sequential(backbone, classifier).to(device)
 
-    # map_location e' il punto chiave: un checkpoint salvato su CUDA non si carica su CPU senza
+    # map_location is the key point: without it a checkpoint saved on CUDA does not load on CPU
     checkpoint = SAVED_MODELS / args.model_name / args.dataset_name / args.run_name / f'{args.run_name}.pkl'
     if not checkpoint.exists():
-        raise SystemExit(f'checkpoint non trovato: {checkpoint}')
+        raise SystemExit(f'checkpoint not found: {checkpoint}')
     model.load_state_dict(torch_load_trusted(checkpoint, map_location=device))
-    print(f'checkpoint caricato su {device}: {checkpoint.name}')
+    print(f'checkpoint loaded on {device}: {checkpoint.name}')
 
     if args.model_name in ['JODIE', 'DyRep', 'TGN']:
         extra = checkpoint.parent / f'{args.run_name}_nonparametric_data.pkl'
         if extra.exists():
             model[0].memory_bank.node_raw_messages = torch_load_trusted(extra, map_location=device)
-            print('memoria dei modelli memory-based ripristinata')
+            print('memory of the memory-based model restored')
 
     loader = get_idx_data_loader(indices_list=list(range(len(split_data.src_node_ids))),
                                  batch_size=args.batch_size, shuffle=False)
@@ -121,7 +120,7 @@ def main():
     out = Path(args.out) if args.out else \
         SAVED_METRICS / args.model_name / args.dataset_name / f'{args.run_name}_{args.split}_predictions.npz'
     np.savez_compressed(out, predicts=predicts, labels=labels)
-    print(f'\npredizioni salvate in {out}')
+    print(f'\npredictions saved to {out}')
 
 
 if __name__ == '__main__':

@@ -55,9 +55,9 @@ def get_edge_classification_args():
     parser.add_argument('--classifier_hidden_dim', type=int, default=128)
     parser.add_argument('--suffix', type=str, default='', help='suffix appended to the run name')
     parser.add_argument('--skip_completed', action='store_true', default=False,
-                        help='salta i seed che hanno gia prodotto il loro json. Serve a riprendere '
-                             'una fase interrotta senza rifare le run gia concluse: le sessioni cloud '
-                             'cadono per limiti di durata o disconnessioni')
+                        help='skip the seeds that have already written their json. Used to resume '
+                             'an interrupted phase without redoing finished runs: cloud sessions '
+                             'drop because of time limits or disconnections')
 
     try:
         args = parser.parse_args()

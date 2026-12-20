@@ -1,27 +1,27 @@
 #!/bin/bash
 #
-# Preparazione e avvio del protocollo su una GPU affittata (RunPod, Vast.ai, Lambda...).
+# Set up and launch the protocol on a rented GPU (RunPod, Vast.ai, Lambda...).
 #
-# A differenza dei notebook gratuiti, qui non ci sono limiti di sessione: si lancia una volta
-# dentro tmux, ci si disconnette, e il lavoro prosegue fino alla fine.
+# Unlike free notebooks, there are no session limits here: launch it once inside tmux,
+# disconnect, and the work carries on until the end.
 #
 #     bash code/scripts/setup_vm.sh
 #
-# Al termine i risultati sono in code/results/ e l'archivio pronto in /workspace/RISULTATI.tar.gz
+# When it finishes, the results are in code/results/ and the archive in /workspace/results.tar.gz
 set -e
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
 echo "=============================================="
-echo " Preparazione ambiente"
+echo " Environment setup"
 echo "=============================================="
 
 python -c "import torch; print('torch', torch.__version__, '| CUDA', torch.cuda.is_available(),
-      '|', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'nessuna GPU')" || {
-  echo "torch non disponibile: installa prima le dipendenze"; exit 1; }
+      '|', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'no GPU')" || {
+  echo "torch not available: install the dependencies first"; exit 1; }
 
 echo
-echo "installazione dipendenze mancanti..."
+echo "installing missing dependencies..."
 pip install -q --no-input scikit-learn pandas tqdm 2>&1 | tail -2 || true
 
 echo
@@ -34,7 +34,7 @@ CSV=$(find / -name "card_transaction*.csv" -size +1G 2>/dev/null | head -1)
 if [ -z "$CSV" ]; then
   ARCH=$(find / \( -name "*.tgz" -o -name "*transaction*.tar.gz" \) -size +100M 2>/dev/null | head -1)
   if [ -n "$ARCH" ]; then
-    echo "estrazione di $ARCH ..."
+    echo "extracting $ARCH ..."
     mkdir -p "$ROOT/data/raw/ibm"
     tar xzf "$ARCH" -C "$ROOT/data/raw/ibm"
     CSV=$(find "$ROOT/data/raw/ibm" -name "card_transaction*.csv" | head -1)
@@ -44,20 +44,20 @@ fi
 if [ -z "$CSV" ]; then
   cat <<'MSG'
 
-Dataset non trovato. Tre modi per portarlo qui:
+Dataset not found. Three ways to bring it here:
 
-  1) Da Kaggle con la CLI (il piu' rapido):
+  1) From Kaggle with the CLI (the fastest):
        pip install kaggle
-       mkdir -p ~/.kaggle && nano ~/.kaggle/kaggle.json     # incolla il token da kaggle.com/settings
+       mkdir -p ~/.kaggle && nano ~/.kaggle/kaggle.json     # paste the token from kaggle.com/settings
        chmod 600 ~/.kaggle/kaggle.json
-       kaggle datasets download -d TUO_UTENTE/dataset -p data/raw/ibm --unzip
+       kaggle datasets download -d YOUR_USER/dataset -p data/raw/ibm --unzip
 
-  2) Caricando il file dall'interfaccia web del servizio, in data/raw/ibm/
+  2) By uploading the file through the provider's web interface, into data/raw/ibm/
 
-  3) Da un URL diretto:
+  3) From a direct URL:
        wget -O data/raw/ibm/card_transaction.v1.csv "URL"
 
-Poi rilancia questo script.
+Then run this script again.
 MSG
   exit 1
 fi
@@ -67,46 +67,46 @@ echo "dataset: $RAW_CSV ($(du -h "$CSV" | cut -f1))"
 
 echo
 echo "=============================================="
-echo " Avvio del protocollo in tmux"
+echo " Launching the protocol in tmux"
 echo "=============================================="
 
-command -v tmux >/dev/null || { echo "installo tmux..."; apt-get update -qq && apt-get install -y -qq tmux; }
+command -v tmux >/dev/null || { echo "installing tmux..."; apt-get update -qq && apt-get install -y -qq tmux; }
 
-# Il file viene scritto con le variabili gia' espanse (heredoc non quotato): un heredoc quotato
-# piu' sed si era rivelato fragile, e la sessione tmux non ereditava RAW_CSV.
-# Ogni fase e' seguita da un controllo: se fallisce la catena si ferma, invece di proseguire a
-# vuoto e dichiarare il lavoro concluso.
-cat > /tmp/protocollo.sh <<INNER
+# The file is written with the variables already expanded (unquoted heredoc): a quoted heredoc
+# plus sed proved fragile, and the tmux session did not inherit RAW_CSV.
+# Every phase is followed by a check: if it fails the chain stops, instead of running on empty
+# and declaring the work finished.
+cat > /tmp/protocol.sh <<INNER
 set -x
 cd "$ROOT"
 export RAW_CSV="$RAW_CSV"
 
-# ordine per priorita': 4 (le baseline richieste dal relatore) prima di 3 (piu' costosa);
-# 3b e 2b sono facoltative
-for FASE in 0 1 2 4 3 3b 2b 5; do
-  echo "--- fase \$FASE ---"
-  if ! bash code/scripts/run_cloud.sh \$FASE; then
-    echo "FASE \$FASE FALLITA: mi fermo qui"
+# priority order: 4 (the baselines requested by the supervisor) before 3 (more expensive);
+# 3b and 2b are optional
+for PHASE in 0 1 2 4 3 3b 2b 5; do
+  echo "--- phase \$PHASE ---"
+  if ! bash code/scripts/run_cloud.sh \$PHASE; then
+    echo "PHASE \$PHASE FAILED: stopping here"
     break
   fi
 done
 
-tar czf /workspace/RISULTATI.tar.gz code/results/ 2>/dev/null || tar czf ~/RISULTATI.tar.gz code/results/
-echo "PROTOCOLLO TERMINATO"
+tar czf /workspace/results.tar.gz code/results/ 2>/dev/null || tar czf ~/results.tar.gz code/results/
+echo "PROTOCOL FINISHED"
 INNER
 
-tmux kill-session -t tesi 2>/dev/null || true
-tmux new-session -d -s tesi "bash /tmp/protocollo.sh 2>&1 | tee $ROOT/protocollo.log"
+tmux kill-session -t thesis 2>/dev/null || true
+tmux new-session -d -s thesis "bash /tmp/protocol.sh 2>&1 | tee $ROOT/protocol.log"
 
 cat <<MSG
 
-Avviato. Ora puoi chiudere il terminale e spegnere il computer.
+Started. You can now close the terminal and turn off your computer.
 
-  tmux attach -t tesi       vedere cosa sta facendo
-  Ctrl+B poi D              staccarsi senza fermarlo
-  tail -f protocollo.log    seguire l'avanzamento
-  python code/experiments/run_status.py    quante run sono concluse
+  tmux attach -t thesis     see what it is doing
+  Ctrl+B then D             detach without stopping it
+  tail -f protocol.log      follow the progress
+  python code/experiments/run_status.py    how many runs are done
 
-Ogni fase salta le run gia' fatte, quindi anche un riavvio della macchina non fa perdere lavoro.
-Al termine trovi l'archivio dei risultati in /workspace/RISULTATI.tar.gz
+Every phase skips the runs already done, so even a machine restart loses no work.
+When it finishes, the results archive is in /workspace/results.tar.gz
 MSG
