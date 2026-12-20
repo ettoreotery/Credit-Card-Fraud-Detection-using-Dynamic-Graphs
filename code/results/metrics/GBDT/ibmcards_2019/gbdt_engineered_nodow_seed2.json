@@ -1,0 +1,53 @@
+{
+    "args": {
+        "dataset_name": "ibmcards_2019",
+        "val_ratio": "0.15",
+        "test_ratio": "0.15",
+        "seed": "2",
+        "learning_rate": "0.05",
+        "max_leaf_nodes": "31",
+        "max_iter": "400",
+        "tag": "",
+        "skip_completed": "True",
+        "drop_dow": "True",
+        "no_engineered": "False"
+    },
+    "validate metrics": {
+        "average_precision": 0.1055,
+        "roc_auc": 0.9695,
+        "precision@100": 0.3,
+        "recall@100": 0.0906,
+        "precision@500": 0.154,
+        "recall@500": 0.2326,
+        "precision@1000": 0.102,
+        "recall@1000": 0.3082,
+        "recall@fpr0.001": 0.1541,
+        "recall@fpr0.01": 0.4743
+    },
+    "test metrics": {
+        "average_precision": 0.1022,
+        "roc_auc": 0.9495,
+        "precision@100": 0.29,
+        "recall@100": 0.0831,
+        "precision@500": 0.146,
+        "recall@500": 0.2092,
+        "precision@1000": 0.108,
+        "recall@1000": 0.3095,
+        "recall@fpr0.001": 0.1375,
+        "recall@fpr0.01": 0.4441
+    },
+    "top_features": [
+        "pair_count",
+        "card_secs_since_last",
+        "card_tx_count",
+        "merch_tx_count",
+        "card_tx_7d",
+        "card_amt_std",
+        "merch_tx_24h",
+        "merch_secs_since_last",
+        "card_amt_mean",
+        "merchant_is_new_for_card",
+        "amount_log",
+        "card_amt_zscore"
+    ]
+}

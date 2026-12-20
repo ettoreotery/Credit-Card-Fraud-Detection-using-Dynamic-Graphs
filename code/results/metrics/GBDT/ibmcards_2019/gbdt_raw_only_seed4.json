@@ -1,0 +1,39 @@
+{
+    "args": {
+        "dataset_name": "ibmcards_2019",
+        "val_ratio": "0.15",
+        "test_ratio": "0.15",
+        "seed": "4",
+        "learning_rate": "0.05",
+        "max_leaf_nodes": "31",
+        "max_iter": "400",
+        "tag": "",
+        "skip_completed": "True",
+        "drop_dow": "False",
+        "no_engineered": "True"
+    },
+    "validate metrics": {
+        "average_precision": 0.0115,
+        "roc_auc": 0.8259,
+        "precision@100": 0.07,
+        "recall@100": 0.0211,
+        "precision@500": 0.04,
+        "recall@500": 0.0604,
+        "precision@1000": 0.03,
+        "recall@1000": 0.0906,
+        "recall@fpr0.001": 0.0363,
+        "recall@fpr0.01": 0.145
+    },
+    "test metrics": {
+        "average_precision": 0.0112,
+        "roc_auc": 0.8321,
+        "precision@100": 0.02,
+        "recall@100": 0.0057,
+        "precision@500": 0.044,
+        "recall@500": 0.063,
+        "precision@1000": 0.031,
+        "recall@1000": 0.0888,
+        "recall@fpr0.001": 0.0143,
+        "recall@fpr0.01": 0.1289
+    }
+}

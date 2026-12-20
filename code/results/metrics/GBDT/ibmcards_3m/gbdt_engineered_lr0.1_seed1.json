@@ -1,0 +1,52 @@
+{
+    "args": {
+        "dataset_name": "ibmcards_3m",
+        "val_ratio": "0.15",
+        "test_ratio": "0.15",
+        "seed": "1",
+        "learning_rate": "0.1",
+        "max_leaf_nodes": "31",
+        "max_iter": "400",
+        "tag": "lr0.1",
+        "drop_dow": "False",
+        "no_engineered": "False"
+    },
+    "validate metrics": {
+        "average_precision": 0.0735,
+        "roc_auc": 0.9544,
+        "precision@100": 0.11,
+        "recall@100": 0.0743,
+        "precision@500": 0.098,
+        "recall@500": 0.3311,
+        "precision@1000": 0.07,
+        "recall@1000": 0.473,
+        "recall@fpr0.001": 0.0541,
+        "recall@fpr0.01": 0.3986
+    },
+    "test metrics": {
+        "average_precision": 0.0592,
+        "roc_auc": 0.9492,
+        "precision@100": 0.12,
+        "recall@100": 0.0952,
+        "precision@500": 0.08,
+        "recall@500": 0.3175,
+        "precision@1000": 0.055,
+        "recall@1000": 0.4365,
+        "recall@fpr0.001": 0.0556,
+        "recall@fpr0.01": 0.3492
+    },
+    "top_features": [
+        "pair_count",
+        "dow_cos",
+        "dow_sin",
+        "card_amt_std",
+        "card_tx_count",
+        "chip_chip",
+        "card_secs_since_last",
+        "card_amt_mean",
+        "merch_tx_24h",
+        "chip_online",
+        "card_tx_24h",
+        "merchant_is_new_for_card"
+    ]
+}

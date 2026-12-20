@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# editor e sistema operativo
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+.idea/
+.vscode/
+
+# dataset: il corpus IBM non viene ridistribuito (vedi README)
+data/
+
+# output degli esperimenti: checkpoint, log e predizioni si rigenerano riaddestrando,
+# le metriche in .json restano versionate
+code/results/models/
+code/results/logs/
+code/results/metrics/**/*.npz
+
+# materiale locale non pubblicato
+thesis/
+docs/

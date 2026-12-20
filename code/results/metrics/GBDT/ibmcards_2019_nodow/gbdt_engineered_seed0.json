@@ -1,0 +1,53 @@
+{
+    "args": {
+        "dataset_name": "ibmcards_2019_nodow",
+        "val_ratio": "0.15",
+        "test_ratio": "0.15",
+        "seed": "0",
+        "learning_rate": "0.05",
+        "max_leaf_nodes": "31",
+        "max_iter": "400",
+        "tag": "",
+        "skip_completed": "True",
+        "drop_dow": "False",
+        "no_engineered": "False"
+    },
+    "validate metrics": {
+        "average_precision": 0.0991,
+        "roc_auc": 0.9689,
+        "precision@100": 0.29,
+        "recall@100": 0.0876,
+        "precision@500": 0.144,
+        "recall@500": 0.2175,
+        "precision@1000": 0.105,
+        "recall@1000": 0.3172,
+        "recall@fpr0.001": 0.1601,
+        "recall@fpr0.01": 0.4773
+    },
+    "test metrics": {
+        "average_precision": 0.0885,
+        "roc_auc": 0.9521,
+        "precision@100": 0.24,
+        "recall@100": 0.0688,
+        "precision@500": 0.146,
+        "recall@500": 0.2092,
+        "precision@1000": 0.102,
+        "recall@1000": 0.2923,
+        "recall@fpr0.001": 0.1404,
+        "recall@fpr0.01": 0.4355
+    },
+    "top_features": [
+        "pair_count",
+        "card_secs_since_last",
+        "merch_tx_count",
+        "card_tx_count",
+        "card_amt_std",
+        "merch_tx_24h",
+        "card_tx_7d",
+        "card_amt_mean",
+        "merch_secs_since_last",
+        "card_amt_zscore",
+        "chip_chip",
+        "chip_swipe"
+    ]
+}
